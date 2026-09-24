@@ -29,6 +29,17 @@ from app.engines.processing.embedders.implementations.local_embedding_generator 
 from app.engines.processing.models.processed_document import (
     ProcessedDocument
 )
+from app.engines.processing.entity_extractors.implementations.ai_entity_extractor import (
+    AIEntityExtractor
+)
+
+from app.engines.processing.entity_extractors.entity_merge_service import (
+    EntityMergeService
+)
+
+from app.engines.intelligence.providers.local_llm_provider import (
+    LocalLLMProvider
+)
 
 
 class ProcessingService:
@@ -40,6 +51,12 @@ class ProcessingService:
         self.chunker = FixedSizeChunker()
 
         self.entity_extractor = BasicEntityExtractor()
+
+        self.llm_provider = LocalLLMProvider()
+
+        self.ai_entity_extractor = AIEntityExtractor(
+        self.llm_provider
+        )
 
         self.relationship_extractor = BasicRelationshipExtractor()
 
@@ -58,8 +75,15 @@ class ProcessingService:
         chunks = self.chunker.chunk(cleaned_text)
 
         # Step 3: Extract entities
-        entities = self.entity_extractor.extract(
+        basic_entities = self.entity_extractor.extract(
             cleaned_text
+        )
+        ai_entities = self.ai_entity_extractor.extract(
+            cleaned_text
+        )
+
+        entities = EntityMergeService.merge(
+            basic_entities + ai_entities
         )
 
         # Step 4: Attach entities to their chunks
