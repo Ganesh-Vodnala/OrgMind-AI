@@ -41,6 +41,13 @@ from app.engines.intelligence.providers.local_llm_provider import (
     LocalLLMProvider
 )
 
+from app.engines.processing.relationship_extractors.implementations.ai_relationship_extractor import (
+    AIRelationshipExtractor
+)
+
+from app.engines.processing.relationship_extractors.relationship_merge_service import (
+    RelationshipMergeService
+)
 
 class ProcessingService:
 
@@ -59,6 +66,10 @@ class ProcessingService:
         )
 
         self.relationship_extractor = BasicRelationshipExtractor()
+
+        self.ai_relationship_extractor = AIRelationshipExtractor(
+            self.llm_provider
+        )
 
         self.metadata_generator = BasicMetadataGenerator()
 
@@ -98,9 +109,18 @@ class ProcessingService:
                     chunk.entities.append(entity)
 
         # Step 5: Extract relationships
-        relationships = self.relationship_extractor.extract(
+        basic_relationships = self.relationship_extractor.extract(
             cleaned_text,
             entities
+        )
+
+        ai_relationships = self.ai_relationship_extractor.extract(
+            cleaned_text,
+            entities
+        )
+
+        relationships = RelationshipMergeService.merge(
+            basic_relationships + ai_relationships
         )
 
         # Step 6: Generate metadata
