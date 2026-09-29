@@ -21,7 +21,7 @@ class EntityPersistenceService:
         persisted_entities = []
 
         # Create a mapping:
-        # processing chunk index → database TextChunk
+        # processing chunk index -> database TextChunk
         db_chunk_map = {
             chunk.chunk_index: chunk
             for chunk in db_chunks
@@ -38,17 +38,24 @@ class EntityPersistenceService:
 
             for extracted_entity in processing_chunk.entities:
 
-                entity = EntityResolutionService.resolve(
-                    db=db,
-                    name=extracted_entity.text,
-                    entity_type=extracted_entity.entity_type
-                )
-                if entity is None:
-                    entity = EntityRepository.create(
-                    db=db,
-                    name=extracted_entity.text,
-                    entity_type=extracted_entity.entity_type
+                resolution_result = (
+                    EntityResolutionService.resolve(
+                        db=db,
+                        name=extracted_entity.text,
+                        entity_type=extracted_entity.entity_type
                     )
+                )
+
+                entity = resolution_result.entity
+
+                if entity is None:
+
+                    entity = EntityRepository.create(
+                        db=db,
+                        name=extracted_entity.text,
+                        entity_type=extracted_entity.entity_type
+                    )
+
                 mention = EntityMention(
                     entity_id=entity.id,
                     text_chunk_id=db_chunk.id,

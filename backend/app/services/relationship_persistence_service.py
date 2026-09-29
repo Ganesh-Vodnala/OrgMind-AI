@@ -22,17 +22,24 @@ class RelationshipPersistenceService:
             source_entity = processing_relationship.source_entity
             target_entity = processing_relationship.target_entity
 
-            source_db_entity = EntityResolutionService.resolve(
-                db=db,
-                name=source_entity.text,
-                entity_type=source_entity.entity_type
+            source_resolution = (
+                EntityResolutionService.resolve(
+                    db=db,
+                    name=source_entity.text,
+                    entity_type=source_entity.entity_type
+                )
             )
 
-            target_db_entity = EntityResolutionService.resolve(
-                db=db,
-                name=target_entity.text,
-                entity_type=target_entity.entity_type
+            target_resolution = (
+                EntityResolutionService.resolve(
+                    db=db,
+                    name=target_entity.text,
+                    entity_type=target_entity.entity_type
+                )
             )
+
+            source_db_entity = source_resolution.entity
+            target_db_entity = target_resolution.entity
 
             if source_db_entity is None:
                 continue

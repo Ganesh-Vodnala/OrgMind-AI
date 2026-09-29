@@ -19,6 +19,7 @@ class GraphPersistenceService:
         for entity in entities:
 
             self.neo4j_repository.upsert_entity(
+                entity_id=entity.id,
                 name=entity.name,
                 entity_type=entity.entity_type
             )
@@ -31,10 +32,8 @@ class GraphPersistenceService:
         for relationship in relationships:
 
             self.neo4j_repository.upsert_relationship(
-                source_name=relationship.source_entity.name,
-                source_type=relationship.source_entity.entity_type,
-                target_name=relationship.target_entity.name,
-                target_type=relationship.target_entity.entity_type,
+                source_entity_id=relationship.source_entity.id,
+                target_entity_id=relationship.target_entity.id,
                 relationship_type=relationship.relationship_type,
                 confidence=relationship.confidence,
                 evidence=relationship.evidence

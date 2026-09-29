@@ -35,6 +35,7 @@ class Neo4jRepository:
 
     def upsert_entity(
         self,
+        entity_id:int,
         name: str,
         entity_type: str
     ):
@@ -44,11 +45,13 @@ class Neo4jRepository:
             result = session.run(
                 """
                 MERGE (e:Entity {
-                    name: $name,
-                    type: $entity_type
+                    entity_id: $entity_id
                 })
+                SET e.name = $name,
+                    e.type = $entity_type
                 RETURN e
                 """,
+                entity_id=entity_id,
                 name=name,
                 entity_type=entity_type
             )
@@ -56,10 +59,8 @@ class Neo4jRepository:
             return result.single()
     def upsert_relationship(
         self,
-        source_name: str,
-        source_type: str,
-        target_name: str,
-        target_type: str,
+        source_entity_id: int,
+        target_entity_id: int,
         relationship_type: str,
         confidence: float | None = None,
         evidence: str | None = None
@@ -70,14 +71,12 @@ class Neo4jRepository:
         with self.driver.session() as session:
 
             query = f"""
-                MERGE (source:Entity {{
-                    name: $source_name,
-                    type: $source_type
+                MATCH (source:Entity {{
+                    entity_id: $source_entity_id
                 }})
 
-                MERGE (target:Entity {{
-                    name: $target_name,
-                    type: $target_type
+                MATCH (target:Entity {{
+                    entity_id: $target_entity_id
                 }})
 
                 MERGE (source)-[r:{safe_relationship_type}]->(target)
@@ -90,16 +89,13 @@ class Neo4jRepository:
 
             result = session.run(
                 query,
-                source_name=source_name,
-                source_type=source_type,
-                target_name=target_name,
-                target_type=target_type,
+                source_entity_id=source_entity_id,
+                target_entity_id=target_entity_id,
                 confidence=confidence,
                 evidence=evidence
             )
 
             return result.single()
-
     def get_entity_connection_counts(self):
 
         with self.driver.session() as session:

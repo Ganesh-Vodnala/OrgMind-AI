@@ -24,7 +24,19 @@ class EntityRepository:
             )
             .first()
         )
+    @staticmethod
+    def find_by_entity_type(
+        db: Session,
+        entity_type: str
+    ) -> list[Entity]:
 
+        return (
+            db.query(Entity)
+            .filter(
+                Entity.entity_type == entity_type
+            )
+            .all()
+        )
     @staticmethod
     def create(
         db: Session,

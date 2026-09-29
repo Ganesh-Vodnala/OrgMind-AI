@@ -26,19 +26,22 @@ class AIEntityExtractor(BaseEntityExtractor):
         prompt = f"""
 You are an entity extraction system for an organizational knowledge platform.
 
-Extract meaningful organizational entities from the text.
+Extract meaningful entities from the text, including people, organizations,
+projects, products, applications, services, systems, technologies,
+documents, and concepts when they are explicitly mentioned.
 
 Entity types may include:
-- PERSON
-- ORGANIZATION
-- PROJECT
-- TECHNOLOGY
-- PRODUCT
-- TEAM
-- SYSTEM
-- DOCUMENT
-- LOCATION
-- CONCEPT
+Entity types may include:
+- PERSON — named or explicitly referenced people involved in the text
+- ORGANIZATION — companies, institutions, or organizations
+- PROJECT — projects or initiatives
+- TECHNOLOGY — technologies, frameworks, languages, platforms, etc.
+- PRODUCT — physical or software products/applications
+- TEAM — teams or groups
+- SYSTEM — systems or services
+- DOCUMENT — documents or files
+- LOCATION — places
+- CONCEPT — ideas, concepts, or domains
 
 Return ONLY valid JSON.
 
@@ -57,7 +60,7 @@ Rules:
 1. Extract entities explicitly supported by the text.
 2. Do not invent entities.
 3. Preserve the entity name as it appears in the text.
-4. Do not extract ordinary words as entities.
+4. Do not extract isolated ordinary words as entities, but extract concrete products, applications, services, systems, and technologies when they are explicitly mentioned and meaningful in the text.
 5. Do not include explanations outside the JSON.
 
 Text:

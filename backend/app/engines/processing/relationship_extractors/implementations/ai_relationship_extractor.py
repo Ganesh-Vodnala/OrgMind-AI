@@ -67,6 +67,11 @@ Rules:
 4. Preserve entity names exactly as provided.
 5. Use concise relationship types such as:
    USES
+   BUYS
+   BOUGHT
+   PROVIDES
+   EXPLAINS
+   DEVELOPS
    DEPENDS_ON
    CREATED
    DESIGNED
