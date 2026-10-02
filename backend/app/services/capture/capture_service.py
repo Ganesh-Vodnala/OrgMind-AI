@@ -42,7 +42,18 @@ class CaptureService:
         processed_document = self.processing_service.process(
             capture_result.content
         )
+        print("\n===== CAPTURE PROCESSING DEBUG =====")
+        print(f"Entities: {len(processed_document.chunks[0].entities)}")
+        print(f"Relationships: {len(processed_document.relationships)}")
 
+        for relationship in processed_document.relationships:
+            print(
+                f"{relationship.source_entity.text} -> "
+                f"{relationship.relationship_type} -> "
+                f"{relationship.target_entity.text}"
+            )
+
+        print("===== END CAPTURE PROCESSING DEBUG =====\n")
         # Step 2: Convert to KnowledgeSourceCreate
         knowledge_source_data = KnowledgeSourceCreate(
             title=capture_result.title,

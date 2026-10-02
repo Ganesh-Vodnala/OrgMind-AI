@@ -1,4 +1,4 @@
-from sqlalchemy import Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -6,7 +6,14 @@ from app.database.base import Base
 
 class Relationship(Base):
     __tablename__ = "relationships"
-
+    __table_args__ = (
+        UniqueConstraint(
+            "source_entity_id",
+            "target_entity_id",
+            "relationship_type",
+            name="uq_relationship_source_target_type"
+        ),
+    )
     id: Mapped[int] = mapped_column(
         Integer,
         primary_key=True,

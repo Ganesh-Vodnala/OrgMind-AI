@@ -18,7 +18,11 @@ class LocalLLMProvider(BaseLLMProvider):
                     "role": "user",
                     "content": prompt
                 }
-            ]
+            ],
+            options={
+                "temperature": 0,
+                "seed": 42
+            }
         )
 
         return response.message.content
