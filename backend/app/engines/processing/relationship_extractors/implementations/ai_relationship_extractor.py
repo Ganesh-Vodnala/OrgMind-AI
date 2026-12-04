@@ -90,8 +90,10 @@ Text:
 {text}
 """
 
-        response = self.llm_provider.generate(prompt)
-
+        response = self.llm_provider.generate(
+            prompt,
+            response_format="json"
+        )
         try:
             data = json.loads(response)
         except json.JSONDecodeError:

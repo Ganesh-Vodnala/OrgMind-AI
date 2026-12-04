@@ -49,6 +49,18 @@ from app.engines.processing.relationship_extractors.relationship_merge_service i
     RelationshipMergeService
 )
 
+from app.engines.processing.fact_extractors.implementations.ai_fact_extractor import (
+    AIFactExtractor
+)
+
+from app.engines.processing.fact_extractors.fact_validation_service import (
+    FactValidationService
+)
+
+from app.engines.processing.fact_extractors.fact_provenance_service import (
+    FactProvenanceService
+)
+
 class ProcessingService:
 
     def __init__(self):
@@ -70,7 +82,9 @@ class ProcessingService:
         self.ai_relationship_extractor = AIRelationshipExtractor(
             self.llm_provider
         )
-
+        self.ai_fact_extractor = AIFactExtractor(
+            self.llm_provider
+        )
         self.metadata_generator = BasicMetadataGenerator()
 
         self.knowledge_classifier = BasicKnowledgeClassifier()
@@ -96,7 +110,7 @@ class ProcessingService:
         entities = EntityMergeService.merge(
             basic_entities + ai_entities
         )
-
+        
         # Step 4: Attach entities to their chunks
         for chunk in chunks:
 
@@ -122,20 +136,35 @@ class ProcessingService:
         relationships = RelationshipMergeService.merge(
             basic_relationships + ai_relationships
         )
+        # Step 6: Extract facts
+        extracted_facts = self.ai_fact_extractor.extract(
+            cleaned_text
+        )
 
-        # Step 6: Generate metadata
+        # Step 7: Validate facts
+        fact_validation_result = FactValidationService.validate(
+            extracted_facts,
+            cleaned_text
+        )
+
+        # Step 8: Assign fact provenance
+        facts = FactProvenanceService.assign_chunk_indices(
+            fact_validation_result.valid_facts,
+            chunks
+        )
+        # Step 9: Generate metadata
         metadata = self.metadata_generator.generate(
             cleaned_text,
             entities,
             relationships
         )
 
-        # Step 7: Classify knowledge
+        # Step 10: Classify knowledge
         classification = self.knowledge_classifier.classify(
             cleaned_text
         )
 
-        # Step 8: Generate embeddings
+        # Step 11: Generate embeddings
         chunk_texts = [
             chunk.content
             for chunk in chunks
@@ -145,17 +174,18 @@ class ProcessingService:
             chunk_texts
         )
 
-        # Step 9: Attach embeddings to chunks
+        # Step 12: Attach embeddings to chunks
         for chunk, embedding in zip(
             chunks,
             embeddings
         ):
             chunk.embedding = embedding
 
-        # Step 10: Return complete processed document
+        # Step 13: Return complete processed document
         return ProcessedDocument(
             cleaned_text=cleaned_text,
             chunks=chunks,
+            facts=facts,
             relationships=relationships,
             metadata=metadata,
             classification=classification

@@ -3,6 +3,7 @@ from typing import List
 
 from app.engines.processing.models.text_chunk import TextChunk
 from app.engines.processing.models.relationship import Relationship
+from app.engines.processing.models.fact import Fact
 from app.engines.processing.models.knowledge_metadata import KnowledgeMetadata
 from app.engines.processing.models.knowledge_classification import (
     KnowledgeClassification
@@ -15,6 +16,10 @@ class ProcessedDocument:
     cleaned_text: str
 
     chunks: List[TextChunk] = field(
+        default_factory=list
+    )
+
+    facts: List[Fact] = field(
         default_factory=list
     )
 

@@ -64,8 +64,10 @@ Rules:
 8. Return no text outside the JSON.
 """
 
-        response = self.llm_provider.generate(prompt)
-
+        response = self.llm_provider.generate(
+        prompt,
+        response_format="json"
+        )
         try:
             data = json.loads(response)
         except json.JSONDecodeError:
