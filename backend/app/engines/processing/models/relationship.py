@@ -16,3 +16,9 @@ class Relationship:
     confidence: Optional[float] = None
 
     evidence: Optional[str] = None
+
+    classification: str = "EXPLICIT"
+
+    verification_status: str = "PENDING"
+
+    chunk_index: Optional[int] = None

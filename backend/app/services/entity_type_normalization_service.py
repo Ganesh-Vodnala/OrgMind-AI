@@ -1,3 +1,4 @@
+
 class EntityTypeNormalizationService:
 
     CANONICAL_TYPES = {
@@ -10,7 +11,8 @@ class EntityTypeNormalizationService:
         "SYSTEM",
         "DOCUMENT",
         "LOCATION",
-        "CONCEPT"
+        "CONCEPT",
+        "SERVICE",
     }
 
     TYPE_ALIASES = {
@@ -21,6 +23,8 @@ class EntityTypeNormalizationService:
         "PROGRAMMING_LANGUAGE": "TECHNOLOGY",
         "LANGUAGE": "TECHNOLOGY",
         "TOOL": "TECHNOLOGY",
+        "APPLICATION": "PRODUCT",
+        "APP": "PRODUCT",
     }
 
     @classmethod

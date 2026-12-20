@@ -1,3 +1,5 @@
+import re
+
 from neo4j import GraphDatabase
 
 from app.core.config import settings
@@ -66,7 +68,13 @@ class Neo4jRepository:
         evidence: str | None = None
     ):
 
-        safe_relationship_type = relationship_type.upper()
+        normalized_type = relationship_type.strip().upper()
+
+        # Allow only safe Cypher relationship-type identifiers.
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", normalized_type):
+            raise ValueError(
+                f"Invalid Neo4j relationship type: {relationship_type!r}"
+            )
 
         with self.driver.session() as session:
 
@@ -79,7 +87,7 @@ class Neo4jRepository:
                     entity_id: $target_entity_id
                 }})
 
-                MERGE (source)-[r:{safe_relationship_type}]->(target)
+                MERGE (source)-[r:{normalized_type}]->(target)
 
                 SET r.confidence = $confidence,
                     r.evidence = $evidence

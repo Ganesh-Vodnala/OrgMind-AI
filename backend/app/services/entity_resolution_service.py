@@ -1,22 +1,27 @@
+
 from sqlalchemy.orm import Session
 
-from app.models.entity import Entity
 from app.repositories.entity_repository import EntityRepository
 from app.repositories.entity_alias_repository import EntityAliasRepository
+
 from app.services.entity_normalization_service import (
-    EntityNormalizationService
+    EntityNormalizationService,
+)
+from app.services.entity_type_normalization_service import (
+    EntityTypeNormalizationService,
 )
 from app.services.entity_resolution_result import (
-    EntityResolutionResult
+    EntityResolutionResult,
 )
 from app.services.ai_entity_resolution_service import (
-    AIEntityResolutionService
+    AIEntityResolutionService,
 )
 from app.services.entity_resolution_policy_service import (
-    EntityResolutionPolicyService
+    EntityResolutionPolicyService,
 )
+
 from app.engines.intelligence.providers.local_llm_provider import (
-    LocalLLMProvider
+    LocalLLMProvider,
 )
 
 
@@ -28,7 +33,7 @@ class EntityResolutionService:
     @classmethod
     def initialize_services(cls):
         from app.services.entity_similarity_service import (
-            EntitySimilarityService
+            EntitySimilarityService,
         )
 
         cls.similarity_service = EntitySimilarityService()
@@ -43,11 +48,8 @@ class EntityResolutionService:
         db: Session,
         name: str,
         entity_type: str,
-        context: str = ""
+        context: str = "",
     ) -> EntityResolutionResult:
-
-        if cls.similarity_service is None:
-            cls.initialize_services()
 
         canonical_name = EntityNormalizationService.normalize(name)
 
@@ -55,80 +57,95 @@ class EntityResolutionService:
             return EntityResolutionResult(
                 entity=None,
                 method="UNRESOLVED",
-                candidates=[]
+                candidates=[],
             )
 
+        normalized_type = EntityTypeNormalizationService.normalize(
+            entity_type
+        )
+
+        # 1. Exact entity match: canonical name + entity type.
         entity = EntityRepository.find_by_canonical_name(
             db,
-            canonical_name
+            canonical_name,
+            normalized_type,
         )
 
         if entity is not None:
             return EntityResolutionResult(
                 entity=entity,
                 method="EXACT",
-                candidates=[]
+                candidates=[],
             )
 
+        # 2. Alias match restricted to the same entity type.
         alias = EntityAliasRepository.find_by_canonical_alias(
             db,
-            canonical_name
+            canonical_name,
+            normalized_type,
         )
 
         if alias is not None:
             return EntityResolutionResult(
                 entity=alias.entity,
                 method="ALIAS",
-                candidates=[]
+                candidates=[],
             )
 
+        # Initialize expensive AI services only when needed.
+        if cls.similarity_service is None or cls.ai_resolution_service is None:
+            cls.initialize_services()
+
+        # 3. Find semantically similar entities of the same type.
         candidates = cls.similarity_service.find_similar_entities(
             db=db,
             name=name,
-            entity_type=entity_type,
+            entity_type=normalized_type,
             limit=5,
-            min_similarity=0.70
+            min_similarity=0.70,
         )
 
         if not candidates:
             return EntityResolutionResult(
                 entity=None,
                 method="UNRESOLVED",
-                candidates=[]
+                candidates=[],
             )
 
         candidate = candidates[0]
 
+        # 4. Ask AI whether the candidate represents the same entity.
         ai_result = cls.ai_resolution_service.resolve(
             source_name=name,
-            source_type=entity_type,
+            source_type=normalized_type,
             candidate_name=candidate["name"],
             candidate_type=candidate["entity_type"],
-            context=context
+            context=context,
         )
 
         policy_decision = EntityResolutionPolicyService.apply(
             ai_result
         )
 
+        # 5. Return the existing entity only when policy approves.
         if policy_decision == "MATCH":
-
             resolved_entity = EntityRepository.find_by_canonical_name(
                 db,
                 EntityNormalizationService.normalize(
                     candidate["name"]
-                )
+                ),
+                normalized_type,
             )
 
             if resolved_entity is not None:
                 return EntityResolutionResult(
                     entity=resolved_entity,
                     method="AI_MATCH",
-                    candidates=candidates
+                    candidates=candidates,
                 )
 
         return EntityResolutionResult(
             entity=None,
             method=policy_decision,
-            candidates=candidates
+            candidates=candidates,
         )

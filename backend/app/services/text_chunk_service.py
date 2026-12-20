@@ -1,6 +1,8 @@
+
 from sqlalchemy.orm import Session
 
 from app.models.text_chunk import TextChunk
+
 
 class TextChunkService:
 
@@ -24,6 +26,6 @@ class TextChunkService:
             text_chunks.append(text_chunk)
 
         db.add_all(text_chunks)
-        db.commit()
+        db.flush()
 
         return text_chunks

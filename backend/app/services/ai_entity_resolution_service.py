@@ -1,4 +1,6 @@
+
 import json
+import math
 
 from app.engines.intelligence.base.base_llm_provider import (
     BaseLLMProvider
@@ -65,38 +67,36 @@ Rules:
 """
 
         response = self.llm_provider.generate(
-        prompt,
-        response_format="json"
+            prompt,
+            response_format="json"
         )
+
         try:
             data = json.loads(response)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, TypeError):
             return AIEntityResolutionResult(
                 decision="UNCERTAIN",
                 confidence=0.0,
                 reason="The AI response was not valid JSON."
             )
 
-        decision = data.get(
-            "decision",
-            "UNCERTAIN"
-        )
+        if not isinstance(data, dict):
+            return AIEntityResolutionResult(
+                decision="UNCERTAIN",
+                confidence=0.0,
+                reason="The AI response must be a JSON object."
+            )
 
-        confidence = data.get(
-            "confidence",
-            0.0
-        )
+        decision = data.get("decision", "UNCERTAIN")
+        confidence = data.get("confidence", 0.0)
+        reason = data.get("reason", "")
 
-        reason = data.get(
-            "reason",
-            ""
-        )
+        if not isinstance(decision, str):
+            decision = "UNCERTAIN"
+        else:
+            decision = decision.strip().upper()
 
-        if decision not in {
-            "MATCH",
-            "NO_MATCH",
-            "UNCERTAIN"
-        }:
+        if decision not in {"MATCH", "NO_MATCH", "UNCERTAIN"}:
             decision = "UNCERTAIN"
 
         try:
@@ -104,13 +104,16 @@ Rules:
         except (TypeError, ValueError):
             confidence = 0.0
 
-        confidence = max(
-            0.0,
-            min(1.0, confidence)
-        )
+        if not math.isfinite(confidence):
+            confidence = 0.0
+
+        confidence = max(0.0, min(1.0, confidence))
+
+        if not isinstance(reason, str):
+            reason = ""
 
         return AIEntityResolutionResult(
             decision=decision,
             confidence=confidence,
-            reason=reason
+            reason=reason.strip()
         )

@@ -1,3 +1,4 @@
+
 from sqlalchemy.orm import Session
 
 from app.models.knowledge_source import KnowledgeSource
@@ -19,7 +20,7 @@ class KnowledgeSourceService:
         )
 
         db.add(knowledge_source)
-        db.commit()
+        db.flush()
         db.refresh(knowledge_source)
 
         return knowledge_source

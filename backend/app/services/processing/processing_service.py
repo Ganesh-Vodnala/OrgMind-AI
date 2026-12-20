@@ -49,6 +49,10 @@ from app.engines.processing.relationship_extractors.relationship_merge_service i
     RelationshipMergeService
 )
 
+from app.engines.processing.relationship_extractors.relationship_provenance_service import (
+    RelationshipProvenanceService
+)
+
 from app.engines.processing.fact_extractors.implementations.ai_fact_extractor import (
     AIFactExtractor
 )
@@ -135,6 +139,11 @@ class ProcessingService:
 
         relationships = RelationshipMergeService.merge(
             basic_relationships + ai_relationships
+        )
+
+        relationships = RelationshipProvenanceService.assign_chunk_indices(
+            relationships,
+            chunks
         )
         # Step 6: Extract facts
         extracted_facts = self.ai_fact_extractor.extract(
