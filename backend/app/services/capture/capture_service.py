@@ -40,7 +40,8 @@ class CaptureService:
 
         # Step 1: Collect and process the document.
         capture_result = self.document_collector.collect(
-            request.file_path
+            request.file_path,
+            original_filename=request.original_filename,
         )
 
         processed_document = self.processing_service.process(
