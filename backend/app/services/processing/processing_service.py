@@ -114,7 +114,7 @@ class ProcessingService:
         entities = EntityMergeService.merge(
             basic_entities + ai_entities
         )
-        
+
         # Step 4: Attach entities to their chunks
         for chunk in chunks:
 

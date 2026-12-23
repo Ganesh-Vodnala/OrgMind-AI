@@ -15,7 +15,9 @@ from app.services.relationship_persistence_service import (
 )
 from app.services.graph_persistence_service import GraphPersistenceService
 from app.services.vector_store.qdrant_service import QdrantService
-
+from app.services.fact_persistence_service import (
+    FactPersistenceService
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,7 @@ class CaptureService:
         self.processing_service = ProcessingService()
         self.knowledge_source_service = KnowledgeSourceService()
         self.text_chunk_service = TextChunkService()
+        self.fact_persistence_service = FactPersistenceService()
         self.entity_persistence_service = EntityPersistenceService()
         self.relationship_persistence_service = (
             RelationshipPersistenceService()
@@ -47,7 +50,6 @@ class CaptureService:
         processed_document = self.processing_service.process(
             capture_result.content
         )
-
         # Step 2: Prepare the knowledge source.
         knowledge_source_data = KnowledgeSourceCreate(
             title=capture_result.title,
@@ -66,6 +68,12 @@ class CaptureService:
                 self.db,
                 knowledge_source.id,
                 processed_document.chunks
+            )
+            self.fact_persistence_service.persist_facts(
+                db=self.db,
+                knowledge_source_id=knowledge_source.id,
+                facts=processed_document.facts,
+                db_chunks=db_chunks
             )
 
             resolved_entities = (

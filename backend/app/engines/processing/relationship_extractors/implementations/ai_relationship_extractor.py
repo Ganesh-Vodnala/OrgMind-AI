@@ -1,6 +1,7 @@
+
 import json
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from app.engines.processing.models.entity import Entity
 from app.engines.processing.models.relationship import Relationship
@@ -21,30 +22,12 @@ class AIRelationshipExtractor(BaseRelationshipExtractor):
     }
 
     ALLOWED_RELATIONSHIP_TYPES = {
-        "USES",
-        "USED_BY",
-        "BUYS",
-        "BOUGHT",
-        "PROVIDES",
-        "EXPLAINS",
-        "DEVELOPS",
-        "DEPENDS_ON",
-        "CREATED",
-        "DESIGNED",
-        "OWNS",
-        "MAINTAINS",
-        "WORKS_ON",
-        "WORKS_WITH",
-        "LEADS",
-        "MANAGES",
-        "CONTRIBUTES_TO",
-        "DEPLOYED_ON",
-        "REPORTS_TO",
-        "PART_OF",
-        "LOCATED_IN",
-        "SUPPORTS",
-        "SUPPORTED_BY",
-        "COLLABORATES_WITH"
+        "USES", "USED_BY", "BUYS", "BOUGHT", "PROVIDES",
+        "EXPLAINS", "DEVELOPS", "DEPENDS_ON", "CREATED",
+        "DESIGNED", "OWNS", "MAINTAINS", "WORKS_ON",
+        "WORKS_WITH", "LEADS", "MANAGES", "CONTRIBUTES_TO",
+        "DEPLOYED_ON", "REPORTS_TO", "PART_OF", "LOCATED_IN",
+        "SUPPORTS", "SUPPORTED_BY", "COLLABORATES_WITH"
     }
 
     def __init__(self, llm_provider: BaseLLMProvider):
@@ -82,6 +65,60 @@ class AIRelationshipExtractor(BaseRelationshipExtractor):
 
         return max(0.0, min(1.0, confidence))
 
+    @staticmethod
+    def find_evidence_span(
+        text: str,
+        evidence: str
+    ) -> Optional[Tuple[int, int]]:
+        """
+        Find evidence in the original document while allowing
+        whitespace differences.
+        """
+
+        parts = evidence.strip().split()
+
+        if not parts:
+            return None
+
+        pattern = r"\s+".join(re.escape(part) for part in parts)
+
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+
+        if match is None:
+            return None
+
+        return match.start(), match.end()
+
+    @classmethod
+    def find_entity_occurrence(
+        cls,
+        entities: List[Entity],
+        entity_name: str,
+        evidence_start: int,
+        evidence_end: int
+    ) -> Optional[Entity]:
+        """
+        Select an entity mention that belongs to the evidence span.
+
+        If multiple matching mentions occur in the same evidence,
+        reject the ambiguous result rather than guessing.
+        """
+
+        normalized_name = cls.normalize(entity_name)
+
+        candidates = [
+            entity
+            for entity in entities
+            if cls.normalize(entity.text) == normalized_name
+            and entity.start_offset >= evidence_start
+            and entity.end_offset <= evidence_end
+        ]
+
+        if len(candidates) != 1:
+            return None
+
+        return candidates[0]
+
     def extract(
         self,
         text: str,
@@ -98,13 +135,12 @@ class AIRelationshipExtractor(BaseRelationshipExtractor):
         prompt = f"""
 You are an organizational knowledge relationship extraction system.
 
-Your task is to identify useful relationships between known entities
-in the supplied company document.
+Identify useful relationships between the known entities.
 
 KNOWN ENTITIES:
 {json.dumps(entity_names, indent=2)}
 
-Return ONLY valid JSON in this exact structure:
+Return ONLY valid JSON:
 
 {{
     "relationships": [
@@ -125,54 +161,35 @@ CLASSIFICATION RULES:
    The document directly states the relationship.
 
 2. INFERRED:
-   The relationship is reasonably supported by the surrounding context,
-   even if the exact relationship is not stated using those words.
+   The relationship is reasonably supported by surrounding context,
+   even if the exact relationship is not directly stated.
 
 3. UNCERTAIN:
-   There is a potentially useful connection, but the available evidence
-   is insufficient to establish it confidently. Do not present it as fact.
+   There is a potentially useful connection, but the evidence
+   is insufficient to establish it confidently.
+   Do not present it as an established fact.
 
 EXTRACTION RULES:
 
-1. Use only entities from the known entity list.
-2. Preserve entity names exactly as provided.
-3. Never invent entities, technologies, activities or relationships.
-4. Preserve the direction of every relationship correctly.
-5. Use concise uppercase relationship types.
-6. Use only these relationship types:
+1. Use only names from the known entity list.
+2. Preserve entity names exactly.
+3. Preserve the direction of every relationship correctly.
+4. Use only the allowed relationship types:
    USES, USED_BY, BUYS, BOUGHT, PROVIDES, EXPLAINS,
    DEVELOPS, DEPENDS_ON, CREATED, DESIGNED, OWNS,
    MAINTAINS, WORKS_ON, WORKS_WITH, LEADS, MANAGES,
    CONTRIBUTES_TO, DEPLOYED_ON, REPORTS_TO, PART_OF,
    LOCATED_IN, SUPPORTS, SUPPORTED_BY, COLLABORATES_WITH.
-7. Evidence must be copied verbatim from the document.
-8. Evidence must contain both the source and target entity names.
-9. For inferred relationships, provide the actual contextual passage
-   that supports the inference.
-10. Never assume that a person manages, owns, deploys or develops
-    something merely because their name appears near it.
-11. Assign confidence between 0.0 and 1.0 based on the available
-    evidence. Do not treat confidence as proof.
-12. Do not create relationships based only on general world knowledge.
-13. Do not return duplicate relationships with identical evidence.
-14. Return an empty relationships array when no useful relationship
-    can be supported.
-15. Return valid JSON only. No explanations outside JSON.
-
-IMPORTANT EXAMPLE:
-
-Text:
-"Bob manages the cloud infrastructure using Neo4j."
-
-Reasonable extraction:
-- Bob -> MANAGES -> cloud infrastructure, if both are known entities.
-- Bob -> USES -> Neo4j, classification INFERRED.
-
-Do NOT extract:
-- Bob -> DEPLOYED_ON -> Neo4j.
-
-The text does not establish that deployment relationship.
-
+5. Evidence must be copied verbatim from the document.
+6. Evidence must contain both the source and target entity names.
+7. Never invent entities or relationships.
+8. Never assume relationships based only on proximity.
+9. Assign confidence between 0.0 and 1.0 based on evidence.
+10. Confidence is not proof of a relationship.
+11. Do not use general world knowledge as evidence.
+12. Do not return duplicate relationships with identical evidence.
+13. Return an empty relationships array when no relationship is supported.
+14. Return valid JSON only. No explanations outside JSON.
 DOCUMENT:
 {text}
 """
@@ -194,13 +211,7 @@ DOCUMENT:
         else:
             return []
 
-        entity_map = {
-            entity.text.casefold(): entity
-            for entity in entities
-        }
-
         relationships = []
-        source_text_normalized = self.normalize(text)
 
         for item in extracted_items:
 
@@ -223,23 +234,38 @@ DOCUMENT:
             ):
                 continue
 
-            source_entity = entity_map.get(source_name.casefold())
-            target_entity = entity_map.get(target_name.casefold())
-
-            if source_entity is None or target_entity is None:
-                continue
-
-            if source_entity is target_entity:
-                continue
-
             relationship_type = relationship_type.strip().upper()
 
             if relationship_type not in self.ALLOWED_RELATIONSHIP_TYPES:
                 continue
 
-            normalized_evidence = self.normalize(evidence)
+            evidence = evidence.strip()
 
-            if normalized_evidence not in source_text_normalized:
+            evidence_span = self.find_evidence_span(text, evidence)
+
+            if evidence_span is None:
+                continue
+
+            evidence_start, evidence_end = evidence_span
+
+            source_entity = self.find_entity_occurrence(
+                entities,
+                source_name,
+                evidence_start,
+                evidence_end
+            )
+
+            target_entity = self.find_entity_occurrence(
+                entities,
+                target_name,
+                evidence_start,
+                evidence_end
+            )
+
+            if source_entity is None or target_entity is None:
+                continue
+
+            if source_entity is target_entity:
                 continue
 
             if not self.contains_entity(evidence, source_entity.text):
@@ -265,7 +291,7 @@ DOCUMENT:
                     target_entity=target_entity,
                     relationship_type=relationship_type,
                     confidence=confidence,
-                    evidence=evidence.strip(),
+                    evidence=evidence,
                     classification=classification,
                     verification_status="PENDING"
                 )

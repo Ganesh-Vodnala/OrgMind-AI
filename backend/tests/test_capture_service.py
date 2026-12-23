@@ -2,6 +2,7 @@
 import tempfile
 import uuid
 import fitz
+
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,25 +14,29 @@ from app.core.config import settings
 from app.services.capture.capture_service import CaptureService
 from app.schemas.capture.capture_request import CaptureDocumentRequest
 
+from app.engines.processing.models.entity import Entity
+from app.engines.processing.models.fact import Fact
+from app.engines.processing.models.relationship import Relationship
+
+from app.engines.processing.entity_extractors.implementations.ai_entity_extractor import (
+    AIEntityExtractor
+)
+from app.engines.processing.relationship_extractors.implementations.ai_relationship_extractor import (
+    AIRelationshipExtractor
+)
+from app.engines.processing.fact_extractors.implementations.ai_fact_extractor import (
+    AIFactExtractor
+)
+
 
 TEST_DATABASE_NAME = "orgmind_ai_test"
 
+
 def cleanup_test_records(db, source_id):
+
     if source_id is None:
         return
 
-    # Identify entities mentioned by this test source.
-    entity_ids = db.execute(
-        text("""
-            SELECT DISTINCT em.entity_id
-            FROM entity_mentions em
-            JOIN text_chunks tc ON tc.id = em.text_chunk_id
-            WHERE tc.knowledge_source_id = :source_id
-        """),
-        {"source_id": source_id}
-    ).scalars().all()
-
-    # Identify relationships supported by this test source.
     relationship_ids = db.execute(
         text("""
             SELECT DISTINCT relationship_id
@@ -41,7 +46,6 @@ def cleanup_test_records(db, source_id):
         {"source_id": source_id}
     ).scalars().all()
 
-    # Remove only evidence belonging to this source.
     db.execute(
         text("""
             DELETE FROM relationship_evidence
@@ -50,7 +54,6 @@ def cleanup_test_records(db, source_id):
         {"source_id": source_id}
     )
 
-    # Delete a relationship only when no other source supports it.
     for relationship_id in relationship_ids:
         db.execute(
             text("""
@@ -65,12 +68,20 @@ def cleanup_test_records(db, source_id):
             {"relationship_id": relationship_id}
         )
 
-    # Remove only mentions belonging to this source.
+    db.execute(
+        text("""
+            DELETE FROM facts
+            WHERE knowledge_source_id = :source_id
+        """),
+        {"source_id": source_id}
+    )
+
     db.execute(
         text("""
             DELETE FROM entity_mentions
             WHERE text_chunk_id IN (
-                SELECT id FROM text_chunks
+                SELECT id
+                FROM text_chunks
                 WHERE knowledge_source_id = :source_id
             )
         """),
@@ -93,18 +104,22 @@ def cleanup_test_records(db, source_id):
         {"source_id": source_id}
     )
 
-    # Keep entity rows: they may have aliases or other references.
-    # They are harmless isolated test entities in the test database.
-
+    # Preserve entity rows that may have other references.
     db.commit()
 
 
 def test_capture_document_persists_entities():
 
     original_url = make_url(settings.DATABASE_URL)
-    test_url = original_url.set(database=TEST_DATABASE_NAME)
 
-    engine = create_engine(test_url, pool_pre_ping=True)
+    test_url = original_url.set(
+        database=TEST_DATABASE_NAME
+    )
+
+    engine = create_engine(
+        test_url,
+        pool_pre_ping=True
+    )
 
     TestSessionLocal = sessionmaker(
         bind=engine,
@@ -115,11 +130,11 @@ def test_capture_document_persists_entities():
     db = TestSessionLocal()
 
     source_id = None
-    temp_file_path = None
     document_title = None
     temp_directory = None
 
     try:
+
         # 1. Verify database isolation.
         actual_database = db.execute(
             text("SELECT current_database()")
@@ -131,27 +146,141 @@ def test_capture_document_persists_entities():
             raise RuntimeError("Wrong database selected.")
 
         # 2. Create unique synthetic document content.
-        # 2. Create unique synthetic PDF content.
         token = uuid.uuid4().hex[:10]
 
-        content = f"""
-        OrgMindTestPerson{token} designed
-        OrgMindTestAuthenticationService{token}.
+        person = f"OrgMindTestPerson{token}"
 
-        OrgMindTestAuthenticationService{token} uses
-        OrgMindTestRedisCluster{token}.
+        authentication = (
+            f"OrgMindTestAuthenticationService{token}"
+        )
+
+        redis = f"OrgMindTestRedisCluster{token}"
+
+        content = f"""
+        {person} designed
+        {authentication}.
+
+        {authentication} uses
+        {redis}.
         """
 
+        # 3. Deterministic AI entity extraction.
+        def controlled_entity_extraction(source_text):
+
+            entity_names = [
+                (person, "PERSON"),
+                (authentication, "SYSTEM"),
+                (redis, "SYSTEM")
+            ]
+
+            entities = []
+
+            for name, entity_type in entity_names:
+
+                start = 0
+
+                while True:
+                    start = source_text.find(name, start)
+
+                    if start < 0:
+                        break
+
+                    entities.append(
+                        Entity(
+                            text=name,
+                            entity_type=entity_type,
+                            start_offset=start,
+                            end_offset=start + len(name)
+                        )
+                    )
+
+                    start += len(name)
+
+            return entities
+
+        # 4. Deterministic AI relationship extraction.
+        def controlled_relationship_extraction(
+            source_text,
+            entities
+        ):
+            authentication_start = source_text.rfind(
+                authentication
+            )
+
+            authentication_entity = next(
+                entity
+                for entity in entities
+                if (
+                    entity.text == authentication
+                    and entity.start_offset == authentication_start
+                )
+            )
+
+            redis_start = source_text.find(
+                redis,
+                authentication_start
+            )
+
+            redis_entity = next(
+                entity
+                for entity in entities
+                if entity.text == redis
+                and entity.start_offset == redis_start
+            )
+
+            evidence = source_text[
+                authentication_start:
+                redis_start + len(redis)
+            ].strip()
+
+            return [
+                Relationship(
+                    source_entity=authentication_entity,
+                    target_entity=redis_entity,
+                    relationship_type="USES",
+                    confidence=1.0,
+                    evidence=evidence
+                )
+            ]
+
+        # 5. Deterministic AI fact extraction.
+        def controlled_fact_extraction(source_text):
+
+            start = source_text.find(person)
+
+            end = (
+                source_text.find(authentication, start)
+                + len(authentication)
+            )
+
+            evidence = source_text[start:end].strip()
+
+            return [
+                Fact(
+                    text=f"{person} designed {authentication}",
+                    confidence=0.95,
+                    evidence=evidence
+                )
+            ]
+
+        # 6. Create a temporary PDF.
         temp_directory = tempfile.TemporaryDirectory()
-        temp_file_path = Path(temp_directory.name) / f"orgmind_test_{token}.pdf"
+
+        temp_file_path = (
+            Path(temp_directory.name)
+            / f"orgmind_test_{token}.pdf"
+        )
 
         with fitz.open() as pdf:
+
             page = pdf.new_page()
+
             page.insert_textbox(
                 fitz.Rect(50, 50, 550, 750),
                 content,
                 fontsize=12
             )
+
             pdf.save(str(temp_file_path))
 
         document_title = temp_file_path.name
@@ -161,26 +290,44 @@ def test_capture_document_persists_entities():
             original_filename=document_title
         )
 
-        # 3. Mock external stores to protect existing data.
+
         with patch(
             "app.services.capture.capture_service.QdrantService"
         ) as qdrant_class, patch(
             "app.services.capture.capture_service.GraphPersistenceService"
-        ) as graph_class:
+        ) as graph_class, patch.object(
+            AIEntityExtractor,
+            "extract",
+            new=staticmethod(controlled_entity_extraction)
+        ), patch.object(
+            AIRelationshipExtractor,
+            "extract",
+            new=staticmethod(controlled_relationship_extraction)
+        ), patch.object(
+            AIFactExtractor,
+            "extract",
+            new=staticmethod(controlled_fact_extraction)
+        ), patch(
+            "app.services.entity_similarity_service.EntitySimilarityService.find_similar_entities",
+            return_value=[]
+        ):
+
 
             qdrant_mock = qdrant_class.return_value
             graph_mock = graph_class.return_value
 
             service = CaptureService(db)
 
-            # 4. Run the real capture pipeline.
-            knowledge_source = service.capture_document(request)
+            # 8. Run the real capture pipeline.
+            knowledge_source = service.capture_document(
+                request
+            )
 
             source_id = knowledge_source.id
 
             assert source_id is not None
 
-            # 5. Verify PostgreSQL persistence.
+            # 9. Verify PostgreSQL persistence.
             chunk_count = db.execute(
                 text("""
                     SELECT COUNT(*)
@@ -194,11 +341,42 @@ def test_capture_document_persists_entities():
                 text("""
                     SELECT COUNT(*)
                     FROM entity_mentions em
-                    JOIN text_chunks tc ON tc.id = em.text_chunk_id
+                    JOIN text_chunks tc
+                        ON tc.id = em.text_chunk_id
                     WHERE tc.knowledge_source_id = :source_id
                 """),
                 {"source_id": source_id}
             ).scalar_one()
+
+            fact_count = db.execute(
+                text("""
+                    SELECT COUNT(*)
+                    FROM facts
+                    WHERE knowledge_source_id = :source_id
+                """),
+                {"source_id": source_id}
+            ).scalar_one()
+
+            # 10. Verify fact-to-chunk provenance.
+            invalid_fact_links = db.execute(
+                text("""
+                    SELECT COUNT(*)
+                    FROM facts f
+                    LEFT JOIN text_chunks tc
+                        ON tc.id = f.text_chunk_id
+                    WHERE f.knowledge_source_id = :source_id
+                    AND (
+                        f.text_chunk_id IS NULL
+                        OR tc.id IS NULL
+                        OR tc.knowledge_source_id != f.knowledge_source_id
+                    )
+                """),
+                {"source_id": source_id}
+            ).scalar_one()
+
+            assert invalid_fact_links == 0, (
+                f"Found {invalid_fact_links} invalid fact-to-chunk links"
+            )
 
             relationship_count = db.execute(
                 text("""
@@ -213,15 +391,20 @@ def test_capture_document_persists_entities():
             print("Knowledge source ID:", source_id)
             print("Chunks:", chunk_count)
             print("Entity mentions:", mention_count)
+            print("Facts:", fact_count)
             print("Relationship evidence:", relationship_count)
 
             assert chunk_count > 0
-            assert mention_count > 0
-            assert relationship_count > 0
+            assert mention_count >= 3
+            assert fact_count > 0
+            assert relationship_count >= 1
 
-            # 6. Verify external synchronization calls.
+            print("Fact-to-chunk provenance verified.")
+
+            # 11. Verify external synchronization calls.
             assert qdrant_mock.create_collection.called
             assert qdrant_mock.upsert_chunks.called
+
             assert graph_mock.persist_entities.called
             assert graph_mock.persist_relationships.called
 
@@ -232,8 +415,11 @@ def test_capture_document_persists_entities():
         print("\nCAPTURE INTEGRATION TEST PASSED")
 
     finally:
-        # Find source by unique title if capture raised after committing.
+
+        # Find source by unique title if capture raised
+        # after committing.
         if source_id is None and document_title is not None:
+
             source_id = db.execute(
                 text("""
                     SELECT id
@@ -244,12 +430,23 @@ def test_capture_document_persists_entities():
             ).scalar_one_or_none()
 
         try:
+
             if source_id is not None:
-                cleanup_test_records(db, source_id)
-                print("Temporary PostgreSQL test records cleaned up.")
+
+                cleanup_test_records(
+                    db,
+                    source_id
+                )
+
+                print(
+                    "Temporary PostgreSQL test records cleaned up."
+                )
+
             else:
                 db.rollback()
+
         finally:
+
             db.close()
             engine.dispose()
 

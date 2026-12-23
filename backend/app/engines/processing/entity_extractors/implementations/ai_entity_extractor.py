@@ -1,4 +1,6 @@
+
 import json
+import re
 from typing import List
 
 from app.engines.processing.entity_extractors.base.base_entity_extractor import (
@@ -18,52 +20,120 @@ class AIEntityExtractor(BaseEntityExtractor):
     def __init__(self, llm_provider: BaseLLMProvider):
         self.llm_provider = llm_provider
 
+    @staticmethod
+    def _parse_response(response: str) -> List[dict]:
+        """
+        Parse the LLM response.
+
+        If the outer JSON is malformed, recover individually
+        valid entity objects without accepting malformed objects.
+        """
+
+        if not isinstance(response, str) or not response.strip():
+            return []
+
+        try:
+            data = json.loads(response)
+
+            if isinstance(data, dict):
+                items = data.get("entities", [])
+            elif isinstance(data, list):
+                items = data
+            else:
+                return []
+
+            if not isinstance(items, list):
+                return []
+
+            return [
+                item for item in items
+                if isinstance(item, dict)
+            ]
+
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+        # Recovery: locate complete JSON objects in a malformed response.
+        decoder = json.JSONDecoder()
+        recovered = []
+
+        for index, character in enumerate(response):
+            if character != "{":
+                continue
+
+            try:
+                item, _ = decoder.raw_decode(response, index)
+            except json.JSONDecodeError:
+                continue
+
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("text"), str)
+                and isinstance(item.get("entity_type"), str)
+            ):
+                recovered.append(item)
+
+        return recovered
+
     def extract(self, text: str) -> List[Entity]:
 
         if not text or not text.strip():
             return []
 
         prompt = f"""
-You are an entity extraction system for an organizational knowledge platform.
+You are an expert entity extraction system for an
+organizational knowledge intelligence platform.
 
-Extract meaningful entities from the text, including people, organizations,
-projects, products, applications, services, systems, technologies,
-documents, and concepts when they are explicitly mentioned.
+Extract ALL meaningful entities explicitly mentioned in the
+document.
 
-Entity types may include:
-Entity types may include:
-- PERSON — named or explicitly referenced people involved in the text
-- ORGANIZATION — companies, institutions, or organizations
-- PROJECT — projects or initiatives
-- TECHNOLOGY — technologies, frameworks, languages, platforms, etc.
-- PRODUCT — physical or software products/applications
-- TEAM — teams or groups
-- SYSTEM — systems or services
-- DOCUMENT — documents or files
-- LOCATION — places
-- CONCEPT — ideas, concepts, or domains
+Consider these categories carefully:
 
-Return ONLY valid JSON.
+1. PERSON: employee names and other people.
+2. ORGANIZATION: companies and institutions.
+3. PROJECT: internal and external projects.
+4. PRODUCT: named products and platforms.
+5. TECHNOLOGY: programming languages, frameworks, databases,
+   cloud platforms, tools and infrastructure technologies.
+6. TEAM: engineering teams, departments and other teams.
+7. SYSTEM: applications, services and software systems.
+8. SERVICE: named technical or business services.
+9. DOCUMENT: named documents and reports.
+10. LOCATION: explicitly named locations.
+11. CONCEPT: meaningful organizational and technical concepts.
 
-Use exactly this format:
+Return each distinct entity name only once.
+
+IMPORTANT RULES:
+
+- Do not overlook people or teams.
+- Extract complete technology names, including multi-word names.
+  Example: GitHub Actions, not just GitHub.
+- Extract named monitoring and infrastructure tools.
+- Preserve the exact entity name appearing in the document.
+- Do not invent entities or expand abbreviations without evidence.
+- Avoid ordinary words that do not identify meaningful entities.
+- Select the most specific appropriate entity type.
+- Do not return relationships or descriptions.
+- Return valid JSON only.
+- Do not include Markdown or explanations.
+
+Required JSON structure:
 
 {{
     "entities": [
         {{
-            "text": "entity name",
-            "entity_type": "ENTITY_TYPE"
+            "text": "Maya Chen",
+            "entity_type": "PERSON"
+        }},
+        {{
+            "text": "GitHub Actions",
+            "entity_type": "TECHNOLOGY"
         }}
     ]
 }}
 
-Rules:
-1. Extract entities explicitly supported by the text.
-2. Do not invent entities.
-3. Preserve the entity name as it appears in the text.
-4. Do not extract isolated ordinary words as entities, but extract concrete products, applications, services, systems, and technologies when they are explicitly mentioned and meaningful in the text.
-5. Do not include explanations outside the JSON.
-
-Text:
+DOCUMENT:
 {text}
 """
 
@@ -71,39 +141,29 @@ Text:
             prompt,
             response_format="json"
         )
-        try:
-            data = json.loads(response)
-        except json.JSONDecodeError:
-            return []
 
-        if isinstance(data, dict):
-            extracted_items = data.get("entities", [])
-
-        elif isinstance(data, list):
-            extracted_items = data
-
-        else:
-            return []
+        extracted_items = self._parse_response(response)
 
         entities = []
 
         for item in extracted_items:
 
-            if not isinstance(item, dict):
-                continue
-
             entity_text = item.get("text")
             entity_type = item.get("entity_type")
 
-            if not entity_text or not entity_type:
+            if (
+                not isinstance(entity_text, str)
+                or not entity_text.strip()
+            ):
                 continue
 
-            start_offset = text.find(entity_text)
-
-            if start_offset == -1:
+            if (
+                not isinstance(entity_type, str)
+                or not entity_type.strip()
+            ):
                 continue
 
-            end_offset = start_offset + len(entity_text)
+            entity_text = entity_text.strip()
 
             normalized_entity_type = (
                 EntityTypeNormalizationService.normalize(
@@ -111,13 +171,20 @@ Text:
                 )
             )
 
-            entities.append(
-                Entity(
-                    text=entity_text,
-                    entity_type=normalized_entity_type,
-                    start_offset=start_offset,
-                    end_offset=end_offset
-                )
+            pattern = re.compile(
+                rf"(?<!\w){re.escape(entity_text)}(?!\w)",
+                re.IGNORECASE
             )
+
+            for match in pattern.finditer(text):
+
+                entities.append(
+                    Entity(
+                        text=match.group(),
+                        entity_type=normalized_entity_type,
+                        start_offset=match.start(),
+                        end_offset=match.end()
+                    )
+                )
 
         return entities

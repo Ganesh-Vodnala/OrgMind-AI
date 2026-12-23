@@ -1,3 +1,4 @@
+
 from sqlalchemy.orm import Session
 
 from app.models.fact import Fact
@@ -24,8 +25,7 @@ class FactRepository:
         )
 
         db.add(fact)
-        db.commit()
-        db.refresh(fact)
+        db.flush()
 
         return fact
 
