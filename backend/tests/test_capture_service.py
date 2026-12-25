@@ -32,79 +32,93 @@ from app.engines.processing.fact_extractors.implementations.ai_fact_extractor im
 TEST_DATABASE_NAME = "orgmind_ai_test"
 
 
-def cleanup_test_records(db, source_id):
 
-    if source_id is None:
-        return
+def cleanup_test_records(db, source_id, document_title=None):
 
-    relationship_ids = db.execute(
-        text("""
-            SELECT DISTINCT relationship_id
-            FROM relationship_evidence
-            WHERE knowledge_source_id = :source_id
-        """),
-        {"source_id": source_id}
-    ).scalars().all()
-
-    db.execute(
-        text("""
-            DELETE FROM relationship_evidence
-            WHERE knowledge_source_id = :source_id
-        """),
-        {"source_id": source_id}
-    )
-
-    for relationship_id in relationship_ids:
+    if source_id is not None:
         db.execute(
             text("""
-                DELETE FROM relationships
-                WHERE id = :relationship_id
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM relationship_evidence
-                      WHERE relationship_id = :relationship_id
-                  )
+                DELETE FROM ingestion_records
+                WHERE knowledge_source_id = :source_id
             """),
-            {"relationship_id": relationship_id}
+            {"source_id": source_id}
         )
 
-    db.execute(
-        text("""
-            DELETE FROM facts
-            WHERE knowledge_source_id = :source_id
-        """),
-        {"source_id": source_id}
-    )
-
-    db.execute(
-        text("""
-            DELETE FROM entity_mentions
-            WHERE text_chunk_id IN (
-                SELECT id
-                FROM text_chunks
+        relationship_ids = db.execute(
+            text("""
+                SELECT DISTINCT relationship_id
+                FROM relationship_evidence
                 WHERE knowledge_source_id = :source_id
+            """),
+            {"source_id": source_id}
+        ).scalars().all()
+
+        db.execute(
+            text("""
+                DELETE FROM relationship_evidence
+                WHERE knowledge_source_id = :source_id
+            """),
+            {"source_id": source_id}
+        )
+
+        for relationship_id in relationship_ids:
+            db.execute(
+                text("""
+                    DELETE FROM relationships
+                    WHERE id = :relationship_id
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM relationship_evidence
+                        WHERE relationship_id = :relationship_id
+                    )
+                """),
+                {"relationship_id": relationship_id}
             )
-        """),
-        {"source_id": source_id}
-    )
 
-    db.execute(
-        text("""
-            DELETE FROM text_chunks
-            WHERE knowledge_source_id = :source_id
-        """),
-        {"source_id": source_id}
-    )
+        db.execute(
+            text("""
+                DELETE FROM facts
+                WHERE knowledge_source_id = :source_id
+            """),
+            {"source_id": source_id}
+        )
 
-    db.execute(
-        text("""
-            DELETE FROM knowledge_sources
-            WHERE id = :source_id
-        """),
-        {"source_id": source_id}
-    )
+        db.execute(
+            text("""
+                DELETE FROM entity_mentions
+                WHERE text_chunk_id IN (
+                    SELECT id FROM text_chunks
+                    WHERE knowledge_source_id = :source_id
+                )
+            """),
+            {"source_id": source_id}
+        )
 
-    # Preserve entity rows that may have other references.
+        db.execute(
+            text("""
+                DELETE FROM text_chunks
+                WHERE knowledge_source_id = :source_id
+            """),
+            {"source_id": source_id}
+        )
+
+        db.execute(
+            text("""
+                DELETE FROM knowledge_sources
+                WHERE id = :source_id
+            """),
+            {"source_id": source_id}
+        )
+
+    elif document_title is not None:
+        db.execute(
+            text("""
+                DELETE FROM ingestion_records
+                WHERE title = :title
+            """),
+            {"title": document_title}
+        )
+
     db.commit()
 
 
@@ -412,6 +426,56 @@ def test_capture_document_persists_entities():
             print("Neo4j entity synchronization call verified.")
             print("Neo4j relationship synchronization call verified.")
 
+                        # 12. Simulate a previous external synchronization failure.
+            ingestion_id = db.execute(
+                text("""
+                    SELECT id
+                    FROM ingestion_records
+                    WHERE knowledge_source_id = :source_id
+                """),
+                {"source_id": source_id},
+            ).scalar_one()
+
+            db.execute(
+                text("""
+                    UPDATE ingestion_records
+                    SET sync_status = 'FAILED',
+                        sync_last_error = 'Simulated previous failure'
+                    WHERE id = :ingestion_id
+                """),
+                {"ingestion_id": ingestion_id},
+            )
+            db.commit()
+
+            # 13. Retry using stored PostgreSQL data.
+            with patch(
+                "app.services.capture.capture_service.LocalEmbeddingGenerator.generate",
+                side_effect=lambda texts: [
+                    [0.1] * 384 for _ in texts
+                ],
+            ):
+                with patch.object(
+                    service.processing_service,
+                    "process",
+                    wraps=service.processing_service.process,
+                ) as process_mock:
+                    retry_result = service.retry_external_sync(
+                        ingestion_id
+                    )
+
+                    process_mock.assert_not_called()
+
+            assert retry_result.sync_status == "COMPLETED"
+            assert retry_result.status == "COMPLETED"
+            assert retry_result.sync_last_error is None
+
+            # Verify that synchronization ran again.
+            assert qdrant_mock.upsert_chunks.call_count == 2
+            assert graph_mock.persist_entities.call_count == 2
+            assert graph_mock.persist_relationships.call_count == 2
+
+            print("External synchronization retry verified.")
+            print("Document extraction was not repeated.")
         print("\nCAPTURE INTEGRATION TEST PASSED")
 
     finally:
@@ -435,7 +499,8 @@ def test_capture_document_persists_entities():
 
                 cleanup_test_records(
                     db,
-                    source_id
+                    source_id,
+                    document_title
                 )
 
                 print(

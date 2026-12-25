@@ -6,3 +6,4 @@ from app.models.relationship import Relationship
 from app.models.relationship_evidence import RelationshipEvidence
 from app.models.entity_alias import EntityAlias
 from app.models.fact import Fact
+from app.models.ingestion_record import IngestionRecord
